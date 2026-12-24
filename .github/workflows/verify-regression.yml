@@ -1,0 +1,47 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/refresh-chart]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 86f0752c934ebeb914e3bff34eea0422441a1cd5
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "86f0752c934ebeb914e3bff34eea0422441a1cd5"
+          test "$(git rev-parse HEAD^)" = "46e3bd74d1e0adc0e8653770805856b03fb51f1a"
+          test -z "$(gofmt -l render/chart.go render/refresh_chart_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- render/chart.go
+          if go test -count=1 -v -run '^TestRenderRefreshesXAxis$' ./render > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestRenderRefreshesXAxis' "$RUNNER_TEMP/before.log"
+          go vet ./render > "$RUNNER_TEMP/orig" 2>&1 || true
+          git restore -- render/chart.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestRenderRefreshesXAxis$' ./render
+          go vet ./render > "$RUNNER_TEMP/after" 2>&1 || true
+          for log in orig after; do sed -E "s/:[0-9]+:[0-9]+:/:/g" "$RUNNER_TEMP/$log" | sort > "$RUNNER_TEMP/$log.sorted"; done
+          diff -u "$RUNNER_TEMP/orig.sorted" "$RUNNER_TEMP/after.sorted"
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
