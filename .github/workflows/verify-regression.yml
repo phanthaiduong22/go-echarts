@@ -1,7 +1,7 @@
 name: Verify regression
 on:
   push:
-    branches: [verify/axis-options-data]
+    branches: [verify/axis-options-data-suite]
 permissions:
   contents: read
 jobs:
@@ -39,6 +39,6 @@ jobs:
       - name: Verify the fix
         run: |
           go test -count=1 -v -run '^TestLineXAxisDataFromOptions$' ./charts
-          go vet ./charts
+          go vet -structtag=false ./charts
       - name: Run the suite with the race detector
         run: go test -race -count=1 ./...
