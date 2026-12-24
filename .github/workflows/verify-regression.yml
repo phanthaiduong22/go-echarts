@@ -1,0 +1,47 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/axis-opt-race]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: bfa350835c93e02b16bb20129af0296586a90efa
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "bfa350835c93e02b16bb20129af0296586a90efa"
+          test "$(git rev-parse HEAD^)" = "46e3bd74d1e0adc0e8653770805856b03fb51f1a"
+          test -z "$(gofmt -l charts/rectangle.go charts/axis_opt_race_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- charts/rectangle.go
+          if go test -race -count=1 -v -run '^TestConcurrentAxisOptions$' ./charts > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestConcurrentAxisOptions' "$RUNNER_TEMP/before.log"
+          go vet ./charts > "$RUNNER_TEMP/orig" 2>&1 || true
+          git restore -- charts/rectangle.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -race -count=1 -v -run '^TestConcurrentAxisOptions$' ./charts
+          go vet ./charts > "$RUNNER_TEMP/after" 2>&1 || true
+          for log in orig after; do sed -E "s/:[0-9]+:[0-9]+:/:/g" "$RUNNER_TEMP/$log" | sort > "$RUNNER_TEMP/$log.sorted"; done
+          diff -u "$RUNNER_TEMP/orig.sorted" "$RUNNER_TEMP/after.sorted"
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
